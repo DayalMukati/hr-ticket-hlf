@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
@@ -11,31 +14,75 @@ type SmartContract struct {
 
 // Ticket represents an event ticket record
 type Ticket struct {
-	TicketID string `json:"TicketID"` // unique ticket id, e.g. "t1"
-	Event    string `json:"Event"`    // event name
-	Holder   string `json:"Holder"`   // ticket holder name
-	Status   string `json:"Status"`   // VALID | USED
+	TicketID string `json:"TicketID"`
+	Event    string `json:"Event"`
+	Holder   string `json:"Holder"`
+	Status   string `json:"Status"`
 }
 
-// IssueTicket creates a new ticket with status "VALID".
-// It must fail if a ticket with the same ticketID already exists.
-func (s *SmartContract) IssueTicket(ctx contractapi.TransactionContextInterface, ticketID string, event string, holder string) error {
+const (
+	statusValid = "VALID"
+	statusUsed  = "USED"
+)
 
-	return nil
+// IssueTicket creates a new ticket with status "VALID".
+func (s *SmartContract) IssueTicket(ctx contractapi.TransactionContextInterface, ticketID string, event string, holder string) error {
+	existing, err := ctx.GetStub().GetState(ticketID)
+	if err != nil {
+		return fmt.Errorf("failed to read from world state: %v", err)
+	}
+	if existing != nil {
+		return fmt.Errorf("ticket %s already exists", ticketID)
+	}
+
+	ticket := Ticket{
+		TicketID: ticketID,
+		Event:    event,
+		Holder:   holder,
+		Status:   statusValid,
+	}
+
+	bytes, err := json.Marshal(ticket)
+	if err != nil {
+		return err
+	}
+	return ctx.GetStub().PutState(ticketID, bytes)
 }
 
 // GetTicket returns the ticket identified by ticketID.
-// It must fail if the ticket does not exist.
 func (s *SmartContract) GetTicket(ctx contractapi.TransactionContextInterface, ticketID string) (*Ticket, error) {
+	data, err := ctx.GetStub().GetState(ticketID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read from world state: %v", err)
+	}
+	if data == nil {
+		return nil, fmt.Errorf("ticket %s does not exist", ticketID)
+	}
 
-	return nil, nil
+	var ticket Ticket
+	if err := json.Unmarshal(data, &ticket); err != nil {
+		return nil, err
+	}
+	return &ticket, nil
 }
 
 // CheckInTicket sets the ticket's status to "USED".
-// It must fail if the ticket does not exist or is not currently VALID.
 func (s *SmartContract) CheckInTicket(ctx contractapi.TransactionContextInterface, ticketID string) error {
+	ticket, err := s.GetTicket(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	if ticket.Status != statusValid {
+		return fmt.Errorf("ticket %s is not VALID (current status: %s)", ticketID, ticket.Status)
+	}
 
-	return nil
+	ticket.Status = statusUsed
+
+	bytes, err := json.Marshal(ticket)
+	if err != nil {
+		return err
+	}
+	return ctx.GetStub().PutState(ticketID, bytes)
 }
 
 func main() {
